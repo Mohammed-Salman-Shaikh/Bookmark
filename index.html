@@ -1,0 +1,448 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Simple Bookmark Manager</title>
+<style>
+  :root{font-family:system-ui,-apple-system,Segoe UI,Roboto,"Helvetica Neue",Arial;--accent:#0b6ef6}
+  body{margin:0;background:#f5f7fb;color:#111}
+  header{background:linear-gradient(90deg,#fff,#f0f6ff);padding:16px 20px;border-bottom:1px solid #e4e9f7;display:flex;align-items:center;gap:16px}
+  h1{font-size:18px;margin:0}
+  .wrap{display:flex;height:calc(100vh - 66px)}
+  .side{width:260px;border-right:1px solid #e7edf9;padding:16px;box-sizing:border-box;background:#fff}
+  .main{flex:1;padding:18px;overflow:auto}
+  .small{font-size:13px;color:#556}
+  input,select,button{font:inherit}
+  .search{display:flex;gap:8px;margin-bottom:12px}
+  .search input{flex:1;padding:8px;border:1px solid #d6e0fb;border-radius:8px}
+  .list{margin-top:12px}
+  .folder{padding:8px;border-radius:8px;margin-bottom:6px;background:#fbfcff;border:1px solid #eef4ff;display:flex;justify-content:space-between;align-items:center;gap:8px}
+  .folder.selected{background:linear-gradient(90deg,#eef6ff,#fff);box-shadow:0 1px 0 rgba(10,30,100,0.04)}
+  .bookmark{padding:10px;border-radius:8px;background:#fff;border:1px solid #eef2ff;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center}
+  .bm-left{display:flex;gap:12px;align-items:center}
+  .favicon{width:20px;height:20px;border-radius:4px;background:#eef;display:inline-block;flex:0 0 20px;text-align:center;line-height:20px;font-size:12px;color:#fff}
+  .title{font-weight:600}
+  .url{font-size:12px;color:#3366aa}
+  .controls{display:flex;gap:8px}
+  button{background:var(--accent);color:#fff;border:0;padding:8px 10px;border-radius:8px;cursor:pointer}
+  button.ghost{background:transparent;color:var(--accent);border:1px solid rgba(11,110,246,0.12)}
+  .form{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .form input{padding:8px;border-radius:6px;border:1px solid #dfe9ff}
+  label{font-size:13px;color:#445}
+  .muted{color:#667}
+  footer{padding:12px;border-top:1px solid #e8eefc;background:#fff;text-align:right}
+  .empty{color:#889;padding:24px;border:2px dashed #e4eafc;border-radius:10px;text-align:center}
+  @media(max-width:700px){.side{display:none}.wrap{flex-direction:column}.main{padding:12px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Bookmarks — Manager</h1>
+  <div class="small muted">Save, search, import & export for Chrome</div>
+</header>
+
+<div class="wrap">
+  <aside class="side">
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px">
+      <input id="newFolderName" placeholder="New folder name" style="flex:1;padding:8px;border-radius:6px;border:1px solid #e0e8ff"/>
+      <button id="addFolderBtn" title="Add folder">Add</button>
+    </div>
+
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px">
+      <button id="exportBtn" class="ghost">Export (Chrome HTML)</button>
+      <label class="ghost" style="padding:8px 10px;border-radius:8px;display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+        Import (Chrome HTML)
+        <input type="file" id="importFile" accept=".html" style="display:none"/>
+      </label>
+    </div>
+
+    <div style="margin-top:12px">
+      <div class="small muted">Folders</div>
+      <div id="foldersList" class="list" style="margin-top:8px"></div>
+    </div>
+
+    <hr style="border:none;height:8px"/>
+    <div class="small muted">Quick actions</div>
+    <div style="margin-top:8px;display:flex;flex-direction:column;gap:8px">
+      <button id="selectAllDefault" class="ghost">Select "All bookmarks"</button>
+      <button id="resetBtn" class="ghost">Reset to sample data</button>
+      <button id="clearStorage" class="ghost">Clear local storage</button>
+    </div>
+    <div style="margin-top:12px" class="small muted">Tip: use Export then Chrome → Bookmarks → Import bookmarks and settings → HTML file</div>
+  </aside>
+
+  <main class="main">
+    <div class="search">
+      <input id="searchInput" placeholder="Search bookmarks (title or URL) — e.g. github" />
+      <select id="folderSelect" style="min-width:160px;padding:8px;border-radius:8px;border:1px solid #e1e9ff">
+        <option value="__all">All folders</option>
+      </select>
+    </div>
+
+    <section style="margin-bottom:16px;border-radius:10px;padding:12px;background:#fff;border:1px solid #eef6ff">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <input id="bmTitle" placeholder="Title (required)" style="flex:2" />
+        <input id="bmUrl" placeholder="URL, e.g. https://example.com (required)" style="flex:2" />
+        <select id="bmFolder" style="min-width:160px">
+        </select>
+        <button id="addBookmarkBtn">Add bookmark</button>
+      </div>
+      <div class="small muted" style="margin-top:8px">Tip: include https:// for accurate favicon preview</div>
+    </section>
+
+    <div id="results"></div>
+    <div id="emptyState" class="empty" style="display:none">No bookmarks yet — add your first bookmark above</div>
+
+    <footer>
+      <span class="small muted">Saved locally in this browser (localStorage)</span>
+    </footer>
+  </main>
+</div>
+
+<script>
+(() => {
+  const KEY = 'myBookmarks_v1';
+  const DEFAULT_DATA = {
+    folders: [
+      { id: 'f-default', name: 'All bookmarks', bookmarks: [] },
+      { id: 'f-work', name: 'Work', bookmarks: [
+        {id:'b-git', title:'GitHub', url:'https://github.com', added:Date.now()},
+        {id:'b-mdn', title:'MDN Web Docs', url:'https://developer.mozilla.org', added:Date.now()}
+      ]},
+      { id: 'f-personal', name: 'Personal', bookmarks: [
+        {id:'b-news', title:'BBC News', url:'https://www.bbc.com/news', added:Date.now()}
+      ]}
+    ]
+  };
+
+  let state = loadState();
+
+  const el = {
+    foldersList: document.getElementById('foldersList'),
+    folderSelect: document.getElementById('folderSelect'),
+    bmFolder: document.getElementById('bmFolder'),
+    folderSelectTop: document.getElementById('folderSelect'),
+    searchInput: document.getElementById('searchInput'),
+    results: document.getElementById('results'),
+    addFolderBtn: document.getElementById('addFolderBtn'),
+    newFolderName: document.getElementById('newFolderName'),
+    addBookmarkBtn: document.getElementById('addBookmarkBtn'),
+    bmTitle: document.getElementById('bmTitle'),
+    bmUrl: document.getElementById('bmUrl'),
+    exportBtn: document.getElementById('exportBtn'),
+    importFile: document.getElementById('importFile'),
+    resetBtn: document.getElementById('resetBtn'),
+    clearStorage: document.getElementById('clearStorage'),
+    selectAllDefault: document.getElementById('selectAllDefault'),
+    emptyState: document.getElementById('emptyState')
+  };
+
+  function loadState(){
+    try {
+      const raw = localStorage.getItem(KEY);
+      if(raw) return JSON.parse(raw);
+    } catch(e){}
+    localStorage.setItem(KEY, JSON.stringify(DEFAULT_DATA));
+    return JSON.parse(JSON.stringify(DEFAULT_DATA));
+  }
+
+  function saveState(){
+    localStorage.setItem(KEY, JSON.stringify(state));
+  }
+
+  // helpers
+  function uid(prefix='id'){ return prefix + '-' + Math.random().toString(36).slice(2,9); }
+  function findFolderById(id){ return state.folders.find(f => f.id === id) || null; }
+  function allBookmarks(){ return state.folders.flatMap(f => f.bookmarks.map(b => ({...b, folderId: f.id, folderName: f.name}))); }
+
+  // rendering
+  function renderFolders(){
+    el.foldersList.innerHTML = '';
+    el.folderSelect.innerHTML = '<option value="__all">All folders</option>';
+    el.bmFolder.innerHTML = '';
+    state.folders.forEach(f => {
+      const div = document.createElement('div');
+      div.className = 'folder';
+      div.dataset.id = f.id;
+      div.innerHTML = `<div style="display:flex;flex-direction:column">
+        <strong>${escapeHtml(f.name)}</strong>
+        <span class="small muted">${f.bookmarks.length} bookmarks</span>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <button class="ghost" data-action="rename">Rename</button>
+        <button class="ghost" data-action="del">Delete</button>
+      </div>`;
+      el.foldersList.appendChild(div);
+
+      const opt = document.createElement('option');
+      opt.value = f.id;
+      opt.textContent = f.name;
+      el.folderSelect.appendChild(opt);
+
+      const opt2 = opt.cloneNode(true);
+      el.bmFolder.appendChild(opt2);
+    });
+  }
+
+  function renderResults(){
+    const q = el.searchInput.value.trim().toLowerCase();
+    const selectedFolder = el.folderSelect.value;
+    const all = allBookmarks();
+    let filtered = all;
+    if(selectedFolder !== '__all') filtered = filtered.filter(b => b.folderId === selectedFolder);
+    if(q) filtered = filtered.filter(b => (b.title||'').toLowerCase().includes(q) || (b.url||'').toLowerCase().includes(q));
+    el.results.innerHTML = '';
+    if(filtered.length === 0){
+      el.emptyState.style.display = 'block';
+      return;
+    } else el.emptyState.style.display = 'none';
+
+    filtered.sort((a,b) => b.added - a.added);
+    filtered.forEach(b => {
+      const d = document.createElement('div');
+      d.className = 'bookmark';
+      d.innerHTML = `<div class="bm-left">
+        <div class="favicon">${faviconLetter(b.url)}</div>
+        <div>
+          <div class="title"><a href="${escapeAttr(b.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(b.title)}</a></div>
+          <div class="url">${escapeHtml(b.url)} <span class="small muted">• ${escapeHtml(b.folderName || '')}</span></div>
+        </div>
+      </div>
+      <div class="controls">
+        <button class="ghost" data-action="open">Open</button>
+        <button class="ghost" data-action="edit">Edit</button>
+        <button class="ghost" data-action="delete">Delete</button>
+      </div>`;
+      d.querySelector('[data-action="open"]').addEventListener('click', () => window.open(b.url, '_blank'));
+      d.querySelector('[data-action="edit"]').addEventListener('click', () => editBookmark(b));
+      d.querySelector('[data-action="delete"]').addEventListener('click', () => { deleteBookmark(b.id); });
+      el.results.appendChild(d);
+    });
+  }
+
+  function escapeHtml(s){ if(!s) return ''; return s.replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]); }
+  function escapeAttr(s){ return (s||'').replace(/"/g,'&quot;'); }
+  function faviconLetter(url){
+    try {
+      const u = new URL(url);
+      return (u.hostname[0]||'').toUpperCase();
+    } catch(e){ return (url[0]||'').toUpperCase(); }
+  }
+
+  // actions
+  el.addFolderBtn.addEventListener('click', () => {
+    const name = el.newFolderName.value.trim();
+    if(!name){ alert('Enter a folder name'); return; }
+    const id = uid('f');
+    state.folders.push({id,name,bookmarks:[]});
+    el.newFolderName.value = '';
+    saveState(); renderFolders(); renderResults();
+  });
+
+  el.foldersList.addEventListener('click', (ev) => {
+    const btn = ev.target.closest('button');
+    if(!btn) return;
+    const action = btn.dataset.action;
+    const folderEl = ev.target.closest('.folder');
+    const id = folderEl?.dataset.id;
+    if(!id) return;
+    if(action === 'rename'){
+      const newName = prompt('Rename folder', findFolderById(id).name);
+      if(newName) { findFolderById(id).name = newName; saveState(); renderFolders(); renderResults(); }
+    } else if(action === 'del'){
+      if(!confirm('Delete this folder and its bookmarks?')) return;
+      state.folders = state.folders.filter(f => f.id !== id);
+      saveState(); renderFolders(); renderResults();
+    }
+  });
+
+  el.addBookmarkBtn.addEventListener('click', () => {
+    const title = el.bmTitle.value.trim();
+    const url = el.bmUrl.value.trim();
+    const folderId = el.bmFolder.value;
+    if(!title || !url){ alert('Provide title and URL'); return; }
+    const folder = findFolderById(folderId);
+    if(!folder){ alert('Choose a valid folder'); return; }
+    folder.bookmarks.push({ id: uid('b'), title, url, added: Date.now() });
+    el.bmTitle.value = ''; el.bmUrl.value = '';
+    saveState(); renderFolders(); renderResults();
+  });
+
+  function editBookmark(book){
+    const title = prompt('Bookmark title', book.title);
+    if(title === null) return;
+    const url = prompt('Bookmark URL', book.url);
+    if(url === null) return;
+    const folderName = prompt('Folder name (exact)', book.folderName || '');
+    // apply changes
+    const f = findFolderById(book.folderId);
+    if(!f) return;
+    const bookmark = f.bookmarks.find(b => b.id === book.id);
+    if(!bookmark) return;
+    bookmark.title = title;
+    bookmark.url = url;
+    if(folderName){
+      const target = state.folders.find(ff => ff.name === folderName);
+      if(target && target.id !== f.id){
+        // move
+        f.bookmarks = f.bookmarks.filter(b => b.id !== book.id);
+        target.bookmarks.push(bookmark);
+      }
+    }
+    saveState(); renderFolders(); renderResults();
+  }
+
+  function deleteBookmark(bookId){
+    state.folders.forEach(f => { f.bookmarks = f.bookmarks.filter(b => b.id !== bookId); });
+    saveState(); renderFolders(); renderResults();
+  }
+
+  // search & folder select
+  el.searchInput.addEventListener('input', renderResults);
+  el.folderSelect.addEventListener('change', renderResults);
+  el.bmFolder.addEventListener('change', () => {}); // inert
+
+  // export to Chrome HTML (Netscape format)
+  el.exportBtn.addEventListener('click', () => {
+    const header = `<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<!-- This file is generated by Simple Bookmark Manager -->\n<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">\n<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n`;
+    let body = '';
+    const now = Math.floor(Date.now() / 1000);
+    // create folders in order
+    state.folders.forEach(f => {
+      body += `    <DT><H3 ADD_DATE="${now}" LAST_MODIFIED="${now}">${escapeHtml(f.name)}</H3>\n    <DL><p>\n`;
+      f.bookmarks.forEach(b => {
+        const added = Math.floor((b.added || Date.now()) / 1000);
+        body += `      <DT><A HREF="${escapeAttr(b.url)}" ADD_DATE="${added}">${escapeHtml(b.title)}</A>\n`;
+      });
+      body += `    </DL><p>\n`;
+    });
+    const footer = `</DL><p>\n`;
+    const output = header + body + footer;
+    const blob = new Blob([output], {type: 'text/html;charset=utf-8'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = 'bookmarks.html'; document.body.appendChild(a);
+    a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  });
+
+  // import Chrome HTML (try to preserve folder structure)
+  el.importFile.addEventListener('change', async (ev) => {
+    const f = ev.target.files[0];
+    if(!f) return;
+    const txt = await f.text();
+    const parsed = parseBookmarksHTML(txt);
+    // merge parsed into state: add folders and bookmarks
+    parsed.forEach(folder => {
+      // find existing folder by name or create new
+      let target = state.folders.find(ff => ff.name === folder.name);
+      if(!target){
+        target = { id: uid('f'), name: folder.name, bookmarks: [] };
+        state.folders.push(target);
+      }
+      folder.bookmarks.forEach(b => {
+        target.bookmarks.push({id: uid('b'), title: b.title, url: b.url, added: Date.now()});
+      });
+    });
+    saveState(); renderFolders(); renderResults();
+    ev.target.value = '';
+    alert('Imported bookmarks (may be added to existing folders).');
+  });
+
+  function parseBookmarksHTML(html){
+    // returns array of {name, bookmarks:[{title,url}]}
+    try {
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      const dl = doc.querySelector('DL');
+      if(!dl) return [{name:'Imported', bookmarks: Array.from(doc.querySelectorAll('A')).map(a=>({title:a.textContent,url:a.getAttribute('HREF')||a.href}))}];
+      function walk(dlNode){
+        const out = [];
+        let child = dlNode.firstElementChild;
+        while(child){
+          if(child.tagName === 'DT'){
+            const h3 = child.querySelector('H3');
+            if(h3){
+              const folderName = h3.textContent || 'Folder';
+              // next sibling should be DL
+              const next = child.nextElementSibling;
+              if(next && next.tagName === 'DL'){
+                const items = [];
+                const anchors = next.querySelectorAll('A');
+                anchors.forEach(a => items.push({title:a.textContent || a.href, url: a.getAttribute('HREF') || a.href}));
+                out.push({name: folderName, bookmarks: items});
+              } else {
+                out.push({name: folderName, bookmarks: []});
+              }
+            } else {
+              // single bookmark at root
+              const a = child.querySelector('A');
+              if(a){
+                // attach to root
+                let root = out.find(o=>o.name==='Imported' );
+                if(!root){ root = {name:'Imported', bookmarks:[]}; out.push(root); }
+                root.bookmarks.push({title:a.textContent||a.href, url: a.getAttribute('HREF')||a.href});
+              }
+            }
+          }
+          child = child.nextElementSibling;
+        }
+        return out;
+      }
+      const results = walk(dl);
+      return results.length ? results : [{name:'Imported', bookmarks: Array.from(doc.querySelectorAll('A')).map(a=>({title:a.textContent,url:a.getAttribute('HREF')||a.href}))}];
+    } catch(e){
+      return [{name:'Imported', bookmarks: Array.from(new DOMParser().parseFromString(html,'text/html').querySelectorAll('A')).map(a=>({title:a.textContent,url:a.getAttribute('HREF')||a.href}))}];
+    }
+  }
+
+  // reset & clear
+  el.resetBtn.addEventListener('click', () => {
+    if(!confirm('Reset to sample data? This will overwrite your current local bookmarks data.')) return;
+    state = JSON.parse(JSON.stringify(DEFAULT_DATA));
+    saveState(); renderFolders(); renderResults();
+  });
+  el.clearStorage.addEventListener('click', () => {
+    if(!confirm('Clear local storage for this app?')) return;
+    localStorage.removeItem(KEY);
+    state = loadState();
+    renderFolders(); renderResults();
+  });
+
+  el.selectAllDefault.addEventListener('click', () => {
+    el.folderSelect.value = '__all';
+    renderResults();
+  });
+
+  // initial render
+  renderFolders();
+  renderResults();
+
+  // small utilities: prevent accidental navigation
+  window.addEventListener('click', (ev) => {
+    const btn = ev.target.closest('button');
+    if(btn && btn.classList.contains('ghost')) { ev.stopPropagation(); }
+  });
+
+  // simple helper to prefill if user pastes URL in title field automatically
+  el.bmUrl.addEventListener('paste', (ev) => {
+    setTimeout(()=> {
+      const v = el.bmUrl.value.trim();
+      if(v && !el.bmTitle.value) {
+        try {
+          const u = new URL(v);
+          el.bmTitle.value = u.hostname;
+        } catch(e){}
+      }
+    }, 20);
+  });
+
+  // handle Enter for add bookmark
+  el.bmUrl.addEventListener('keydown', (e) => { if(e.key === 'Enter') el.addBookmarkBtn.click(); });
+
+  // small escape helper for attributes
+  function escapeAttr(s){ return (s||'').replace(/"/g,'&quot;'); }
+})();
+</script>
+</body>
+</html>
